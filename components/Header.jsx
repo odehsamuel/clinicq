@@ -7,10 +7,10 @@ export default function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navLinks = [
-    { label: "Services", href: "/services" },
-    { label: "Dentists", href: "/dentists" },
-    { label: "How it works", href: "#how-it-works" },
-    { label: "Contact", href: "/contact" },
+    { label: "Services", href: "/#services" },
+    { label: "Dentists", href: "/#dentists" },
+    { label: "How it works", href: "/#how-it-works" },
+    { label: "Contact", href: "/#contact" },
   ];
 
   return (

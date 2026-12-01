@@ -6,9 +6,9 @@ export default function Footer() {
   const currentYear = new Date().getFullYear();
 
   const mainLinks = [
-    { label: "Treatments & Services", href: "/services" },
-    { label: "Clinical Team", href: "/dentists" },
-    { label: "How Booking Works", href: "#how-it-works" },
+    { label: "Treatments & Services", href: "/#services" },
+    { label: "Clinical Team", href: "/#dentists" },
+    { label: "How Booking Works", href: "/#how-it-works" },
     { label: "Contact & Location", href: "/contact" },
     { label: "Book an Appointment", href: "/book" },
     { label: "Patient Portal Login", href: "/login" },

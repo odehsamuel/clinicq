@@ -132,5 +132,35 @@ export const servicesData = {
       idealFor: "Sudden pain, broken restorations & facial dental trauma",
       popular: false,
     },
+    {
+      id: "crowns-veneers",
+      name: "Porcelain Crowns & Ceramic Veneers",
+      category: "Restorative & Aesthetic",
+      description:
+        "Hand-layered, metal-free ceramic restorations crafted from 3D digital scans for natural strength, translucency, and bite harmony.",
+      duration: "60 min",
+      idealFor: "Fractured teeth, worn enamel & long-term smile restoration",
+      popular: false,
+    },
+    {
+      id: "endodontics",
+      name: "Gentle Root Canal Therapy",
+      category: "Endodontics",
+      description:
+        "Microscope-assisted root canal treatment under calm local anesthesia to eliminate infection and preserve your natural tooth.",
+      duration: "75 min",
+      idealFor: "Deep decay, persistent sensitivity & saving natural teeth",
+      popular: false,
+    },
+    {
+      id: "periodontal",
+      name: "Periodontal & Gum Health Care",
+      category: "Periodontics",
+      description:
+        "Targeted non-surgical gum therapy, pocket charting, and tailored maintenance plans to protect supporting bone and stop bleeding gums.",
+      duration: "45 min",
+      idealFor: "Gum inflammation, recession & implant maintenance",
+      popular: false,
+    },
   ],
 };

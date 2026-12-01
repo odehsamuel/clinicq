@@ -6,13 +6,13 @@ const helpfulRoutes = [
   {
     title: "Treatments & Services",
     description: "Preventive check-ups, hygiene, and restorative care.",
-    href: "/services",
+    href: "/#services",
     icon: Stethoscope,
   },
   {
     title: "Our Dentists",
     description: "Meet our clinicians and their areas of focus.",
-    href: "/dentists",
+    href: "/#dentists",
     icon: Users,
   },
   {
