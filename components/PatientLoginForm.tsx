@@ -55,11 +55,17 @@ export default function PatientLoginForm() {
 
         <div className="pt-2 flex flex-col sm:flex-row gap-3">
           <Link
-            href="/book"
+            href="/portal"
             className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-clinic-brand text-clinic-bg hover:bg-clinic-slate rounded-xl shadow-xs transition-colors"
           >
-            <span>Book an appointment</span>
+            <span>Open Patient Portal</span>
             <ArrowRight className="w-4 h-4" />
+          </Link>
+          <Link
+            href="/book"
+            className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-clinic-brand hover:bg-clinic-brand/5 border border-clinic-gray/25 rounded-xl transition-colors"
+          >
+            Book an appointment
           </Link>
           <button
             type="button"
@@ -67,7 +73,7 @@ export default function PatientLoginForm() {
               setSignedInEmail(null);
               setPassword("");
             }}
-            className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-clinic-slate hover:text-clinic-brand border border-clinic-gray/25 rounded-xl hover:bg-clinic-brand/5 transition-colors cursor-pointer"
+            className="min-h-[44px] inline-flex items-center justify-center px-4 py-2.5 text-sm font-medium text-clinic-gray hover:text-clinic-brand transition-colors cursor-pointer"
           >
             Sign out
           </button>

@@ -73,17 +73,17 @@ export default function PatientSignupForm() {
 
         <div className="pt-2 flex flex-col sm:flex-row gap-3">
           <Link
-            href="/book"
+            href="/portal"
             className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] rounded-xl shadow-xs transition-colors"
           >
-            <span>Book your first visit</span>
+            <span>Open Patient Portal</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link
-            href="/login"
+            href="/book"
             className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-clinic-brand hover:bg-clinic-brand/5 border border-clinic-gray/25 rounded-xl transition-colors"
           >
-            Go to sign in
+            Book your first visit
           </Link>
         </div>
       </div>

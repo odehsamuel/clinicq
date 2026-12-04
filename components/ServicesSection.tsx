@@ -106,9 +106,8 @@ export default function ServicesSection({
                   : "View all treatments"}
               </span>
               <ChevronDown
-                className={`w-4 h-4 text-clinic-CTA transition-transform duration-200 ${
-                  showAll ? "rotate-180" : ""
-                }`}
+                className={`w-4 h-4 text-clinic-CTA transition-transform duration-200 ${showAll ? "rotate-180" : ""
+                  }`}
               />
             </button>
           </div>
