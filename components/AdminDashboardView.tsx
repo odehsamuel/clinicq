@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Search,
   Check,
@@ -17,84 +18,12 @@ import {
 import { clinicData } from "@/content/clinic";
 import { homeContent } from "@/content/home";
 import { servicesData } from "@/content/services";
-import {
-  generateBookingRef,
-  getServerAppointmentsSnapshot,
-  getStoredAppointments,
-  saveStoredAppointments,
-  subscribeBookingStore,
-  type AppointmentStatus,
-  type StoredAppointment,
-} from "@/lib/bookingStore";
+import type { AppointmentRecord, AppointmentStatus } from "@/lib/db";
 
-interface ScheduleRow {
-  id: string;
-  ref: string;
-  time: string;
-  date: string;
-  patientName: string;
-  contact: string;
-  service: string;
-  dentist: string;
-  notes: string;
-  status: AppointmentStatus;
-  isLive: boolean;
+interface AdminDashboardViewProps {
+  initialAppointments: AppointmentRecord[];
+  staffName: string;
 }
-
-const seedSchedules: ScheduleRow[] = [
-  {
-    id: "seed-1",
-    ref: "CQ-1904",
-    time: "09:00",
-    date: "Today",
-    patientName: "Chinedu Thomas",
-    contact: "(020) 7946 0311",
-    service: "Comprehensive Check-up & 3D Scans",
-    dentist: "Dr. Sarah Jenkins",
-    notes: "Routine 6-month check-up · Bupa Global",
-    status: "Confirmed",
-    isLive: false,
-  },
-  {
-    id: "seed-2",
-    ref: "CQ-1908",
-    time: "10:00",
-    date: "Today",
-    patientName: "Timothy Audu",
-    contact: "(020) 7946 0419",
-    service: "Biomimetic Tooth-Colored Fillings",
-    dentist: "Dr. Marcus Vance",
-    notes: "Cancelled >24h ahead",
-    status: "Cancelled",
-    isLive: false,
-  },
-  {
-    id: "seed-3",
-    ref: "CQ-1912",
-    time: "11:00",
-    date: "Today",
-    patientName: "Dorathy Manchie",
-    contact: "(020) 7946 0522",
-    service: "Hygiene Therapy & Airflow® Polishing",
-    dentist: "Hannah Patel",
-    notes: "Prefers noise-canceling headphones",
-    status: "Confirmed",
-    isLive: false,
-  },
-  {
-    id: "seed-4",
-    ref: "CQ-1915",
-    time: "14:15",
-    date: "Today",
-    patientName: "Maggie Finn",
-    contact: "(020) 7946 0640",
-    service: "Clear Aligner & Smile Assessment",
-    dentist: "Dr. Amara Chen",
-    notes: "Digital iTero scan review",
-    status: "Confirmed",
-    isLive: false,
-  },
-];
 
 const statusFilters: Array<"All" | AppointmentStatus> = [
   "All",
@@ -107,22 +36,20 @@ const statusFilters: Array<"All" | AppointmentStatus> = [
 const inputClassName =
   "w-full min-h-[42px] px-3.5 py-2 text-sm text-clinic-slate bg-white border border-clinic-gray/30 rounded-xl placeholder:text-clinic-gray/60 focus:outline-none focus:border-clinic-brand focus:ring-2 focus:ring-clinic-brand/15 transition-colors";
 
-export default function AdminDashboardView() {
-  const liveAppointments = useSyncExternalStore(
-    subscribeBookingStore,
-    getStoredAppointments,
-    getServerAppointmentsSnapshot
-  );
-
-  const [seedOverrides, setSeedOverrides] = useState<
-    Record<string, AppointmentStatus>
-  >({});
+export default function AdminDashboardView({
+  initialAppointments,
+  staffName,
+}: AdminDashboardViewProps) {
+  const router = useRouter();
+  const [appointments, setAppointments] =
+    useState<AppointmentRecord[]>(initialAppointments);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"All" | AppointmentStatus>(
     "All"
   );
   const [dentistFilter, setDentistFilter] = useState("All");
   const [showWalkInForm, setShowWalkInForm] = useState(false);
+  const [error, setError] = useState("");
 
   // Quick-add reception form state
   const [walkInName, setWalkInName] = useState("");
@@ -135,33 +62,13 @@ export default function AdminDashboardView() {
   );
   const [walkInTime, setWalkInTime] = useState("15:30");
 
-  const combinedRows: ScheduleRow[] = [
-    ...liveAppointments.map((apt) => ({
-      id: apt.id,
-      ref: apt.ref,
-      time: apt.time,
-      date: apt.date,
-      patientName: apt.patientName,
-      contact: apt.phone || apt.email,
-      service: apt.service,
-      dentist: apt.dentist,
-      notes: apt.notes,
-      status: apt.status,
-      isLive: true,
-    })),
-    ...seedSchedules.map((row) => ({
-      ...row,
-      status: seedOverrides[row.id] ?? row.status,
-    })),
-  ];
-
-  const filteredRows = combinedRows.filter((row) => {
+  const filteredRows = appointments.filter((row) => {
     if (statusFilter !== "All" && row.status !== statusFilter) return false;
     if (dentistFilter !== "All" && row.dentist !== dentistFilter) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       return (
-        row.patientName.toLowerCase().includes(q) ||
+        row.patient_name.toLowerCase().includes(q) ||
         row.service.toLowerCase().includes(q) ||
         row.dentist.toLowerCase().includes(q) ||
         row.ref.toLowerCase().includes(q)
@@ -170,54 +77,81 @@ export default function AdminDashboardView() {
     return true;
   });
 
-  const confirmedCount = combinedRows.filter(
+  const confirmedCount = appointments.filter(
     (r) => r.status === "Confirmed" || r.status === "Rescheduled"
   ).length;
-  const cancelledCount = combinedRows.filter(
+  const cancelledCount = appointments.filter(
     (r) => r.status === "Cancelled"
   ).length;
-  const completedCount = combinedRows.filter(
+  const completedCount = appointments.filter(
     (r) => r.status === "Completed"
   ).length;
 
-  function updateRowStatus(row: ScheduleRow, nextStatus: AppointmentStatus) {
-    if (row.isLive) {
-      const latest = getStoredAppointments();
-      saveStoredAppointments(
-        latest.map((item) =>
-          item.id === row.id ? { ...item, status: nextStatus } : item
-        )
-      );
-    } else {
-      setSeedOverrides((prev) => ({ ...prev, [row.id]: nextStatus }));
+  async function updateRowStatus(id: string, nextStatus: AppointmentStatus) {
+    setError("");
+    const res = await fetch(`/api/appointments/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    const data = (await res.json()) as {
+      error?: string;
+      appointment?: AppointmentRecord;
+    };
+    if (!res.ok || !data.appointment) {
+      setError(data.error || "Unable to update appointment status.");
+      return;
     }
+    setAppointments((prev) =>
+      prev.map((row) => (row.id === id ? data.appointment! : row))
+    );
   }
 
-  function handleAddWalkIn(e: React.FormEvent<HTMLFormElement>) {
+  async function handleAddWalkIn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
     if (!walkInName.trim()) return;
 
-    const newApt: StoredAppointment = {
-      id: `apt-${Date.now()}`,
-      ref: generateBookingRef(),
-      service: walkInService,
-      dentist: walkInDentist,
-      date: "Thursday, 12 December",
-      time: walkInTime,
-      duration: "45 min",
-      patientName: walkInName.trim(),
-      email: "reception@clinicqdental.com",
-      phone: walkInPhone.trim() || "(020) 7946 0000",
-      insurer: "Self-pay",
-      notes: "Added by reception desk",
-      status: "Confirmed",
-      createdAt: new Date().toISOString(),
-    };
+    const parts = walkInName.trim().split(/\s+/);
+    const firstName = parts[0];
+    const lastName = parts.slice(1).join(" ") || "Patient";
 
-    saveStoredAppointments([newApt, ...getStoredAppointments()]);
+    const res = await fetch("/api/appointments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        service: walkInService,
+        dentist: walkInDentist,
+        date: "Thursday, 12 December",
+        time: walkInTime,
+        duration: "45 min",
+        firstName,
+        lastName,
+        email: `walkin-${Date.now()}@clinicqdental.com`,
+        phone: walkInPhone.trim() || "(020) 7946 0000",
+        notes: "Added by reception desk",
+      }),
+    });
+
+    const data = (await res.json()) as {
+      error?: string;
+      appointment?: AppointmentRecord;
+    };
+    if (!res.ok || !data.appointment) {
+      setError(data.error || "Unable to add reception booking.");
+      return;
+    }
+
+    setAppointments((prev) => [data.appointment!, ...prev]);
     setWalkInName("");
     setWalkInPhone("");
     setShowWalkInForm(false);
+  }
+
+  async function handleSignOut() {
+    await fetch("/api/admin/logout", { method: "POST" });
+    router.push("/admin/login");
+    router.refresh();
   }
 
   return (
@@ -233,7 +167,7 @@ export default function AdminDashboardView() {
               Clinic<span className="text-clinic-CTA">Q</span>
             </Link>
             <span className="hidden sm:inline-block font-mono text-[11px] uppercase tracking-wider text-clinic-brand bg-clinic-brand/5 border border-clinic-brand/15 px-2.5 py-0.5 rounded-full">
-              Reception Desk
+              {staffName}
             </span>
           </div>
 
@@ -258,19 +192,19 @@ export default function AdminDashboardView() {
               <ExternalLink className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">View site</span>
             </Link>
-            <Link
-              href="/admin/login"
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-clinic-slate hover:text-clinic-danger border border-clinic-gray/25 rounded-xl bg-white/80 hover:bg-white transition-colors"
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-clinic-slate hover:text-clinic-danger border border-clinic-gray/25 rounded-xl bg-white/80 hover:bg-white transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign out</span>
-            </Link>
+            </button>
           </div>
         </div>
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-        {/* Page Title & Quick Action */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
             <p className="font-mono text-xs uppercase tracking-wider text-clinic-gray">
@@ -287,9 +221,20 @@ export default function AdminDashboardView() {
             className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] rounded-xl shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>{showWalkInForm ? "Close form" : "Add reception booking"}</span>
+            <span>
+              {showWalkInForm ? "Close form" : "Add reception booking"}
+            </span>
           </button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-clinic-danger/10 border border-clinic-danger/25 text-xs sm:text-sm text-clinic-danger font-medium"
+          >
+            {error}
+          </div>
+        )}
 
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -298,7 +243,7 @@ export default function AdminDashboardView() {
               Total on Schedule
             </p>
             <p className="font-serif text-3xl font-semibold text-clinic-brand">
-              {combinedRows.length}
+              {appointments.length}
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-white/90 border border-clinic-gray/20 shadow-xs space-y-1">
@@ -311,21 +256,18 @@ export default function AdminDashboardView() {
           </div>
           <div className="p-5 rounded-2xl bg-white/90 border border-clinic-gray/20 shadow-xs space-y-1">
             <p className="font-mono text-xs uppercase tracking-wider text-clinic-gray">
-              New Online
+              Completed
             </p>
-            <p className="font-serif text-3xl font-semibold text-clinic-CTA">
-              {liveAppointments.length}
+            <p className="font-serif text-3xl font-semibold text-clinic-brand">
+              {completedCount}
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-white/90 border border-clinic-gray/20 shadow-xs space-y-1">
             <p className="font-mono text-xs uppercase tracking-wider text-clinic-gray">
-              Completed / Cancelled
+              Cancelled
             </p>
-            <p className="font-serif text-3xl font-semibold text-clinic-slate">
-              {completedCount}{" "}
-              <span className="text-base font-mono text-clinic-gray">
-                / {cancelledCount}
-              </span>
+            <p className="font-serif text-3xl font-semibold text-clinic-CTA">
+              {cancelledCount}
             </p>
           </div>
         </div>
@@ -397,9 +339,8 @@ export default function AdminDashboardView() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Main Schedule Panel (8 cols) */}
+          {/* Main Schedule Panel */}
           <div className="lg:col-span-8 space-y-4">
-            {/* Mobile search + Filters */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap gap-1.5">
                 {statusFilters.map((status) => (
@@ -446,7 +387,6 @@ export default function AdminDashboardView() {
               />
             </div>
 
-            {/* Schedule List */}
             <div className="rounded-3xl border border-clinic-gray/20 bg-white/90 divide-y divide-clinic-gray/15 shadow-xs overflow-hidden">
               {filteredRows.length === 0 ? (
                 <div className="p-10 text-center text-sm text-clinic-gray">
@@ -468,15 +408,10 @@ export default function AdminDashboardView() {
                         <span className="text-clinic-gray">{row.date}</span>
                         <span className="text-clinic-gray">·</span>
                         <span className="text-clinic-slate/80">{row.ref}</span>
-                        {row.isLive && (
-                          <span className="px-2 py-0.5 rounded-full bg-clinic-CTA/10 text-clinic-CTA font-semibold text-[10px] uppercase tracking-wider">
-                            Online
-                          </span>
-                        )}
                       </div>
 
                       <h3 className="text-base font-semibold text-clinic-brand">
-                        {row.patientName}
+                        {row.patient_name}
                       </h3>
                       <p className="text-xs sm:text-sm text-clinic-slate/85">
                         {row.service}{" "}
@@ -485,7 +420,7 @@ export default function AdminDashboardView() {
                         </span>
                       </p>
                       <p className="text-xs text-clinic-gray">
-                        {row.contact} · {row.notes}
+                        {row.phone || row.email} · {row.notes}
                       </p>
                     </div>
 
@@ -508,7 +443,9 @@ export default function AdminDashboardView() {
                         {row.status !== "Confirmed" && (
                           <button
                             type="button"
-                            onClick={() => updateRowStatus(row, "Confirmed")}
+                            onClick={() =>
+                              void updateRowStatus(row.id, "Confirmed")
+                            }
                             title="Mark Confirmed"
                             className="p-2 rounded-lg border border-clinic-gray/20 text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
                           >
@@ -519,7 +456,9 @@ export default function AdminDashboardView() {
                           row.status !== "Cancelled" && (
                             <button
                               type="button"
-                              onClick={() => updateRowStatus(row, "Completed")}
+                              onClick={() =>
+                                void updateRowStatus(row.id, "Completed")
+                              }
                               title="Mark Completed"
                               className="p-2 rounded-lg border border-clinic-gray/20 text-clinic-brand hover:bg-clinic-brand/5 transition-colors cursor-pointer"
                             >
@@ -529,7 +468,9 @@ export default function AdminDashboardView() {
                         {row.status !== "Cancelled" && (
                           <button
                             type="button"
-                            onClick={() => updateRowStatus(row, "Cancelled")}
+                            onClick={() =>
+                              void updateRowStatus(row.id, "Cancelled")
+                            }
                             title="Cancel Appointment"
                             className="p-2 rounded-lg border border-clinic-gray/20 text-clinic-danger hover:bg-clinic-danger/10 transition-colors cursor-pointer"
                           >
@@ -544,7 +485,7 @@ export default function AdminDashboardView() {
             </div>
           </div>
 
-          {/* Right Sidebar: Clinician Roster & Emergency Triage (4 cols) */}
+          {/* Right Sidebar: Clinician Roster & Triage */}
           <aside className="lg:col-span-4 space-y-5">
             <div className="rounded-3xl border border-clinic-gray/20 bg-white/90 p-6 space-y-4 shadow-xs">
               <div className="flex items-center justify-between pb-3 border-b border-clinic-gray/15">

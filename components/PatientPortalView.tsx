@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Calendar,
   Clock,
@@ -15,26 +16,28 @@ import {
   MapPin,
 } from "lucide-react";
 import { clinicData } from "@/content/clinic";
-import {
-  getServerAppointmentsSnapshot,
-  getServerProfileSnapshot,
-  getStoredAppointments,
-  getStoredProfile,
-  saveStoredAppointments,
-  subscribeBookingStore,
-} from "@/lib/bookingStore";
+import type { AppointmentRecord, AppointmentStatus } from "@/lib/db";
 
 type PortalTab = "appointments" | "intake" | "receipts" | "profile";
 
-interface Appointment {
+interface PortalPatient {
   id: string;
-  service: string;
-  dentist: string;
-  date: string;
-  time: string;
-  duration: string;
-  status: "Confirmed" | "Rescheduled" | "Cancelled" | "Completed";
-  notes: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  insurer: string;
+  reminderChannel: string;
+  allergies: string;
+  medications: string;
+  comfortPrefs: string;
+  emergencyContact: string;
+}
+
+interface PatientPortalViewProps {
+  initialTab?: string;
+  initialPatient: PortalPatient;
+  initialAppointments: AppointmentRecord[];
 }
 
 interface ReceiptItem {
@@ -47,78 +50,11 @@ interface ReceiptItem {
   reference: string;
 }
 
-const initialUpcoming: Appointment[] = [
-  {
-    id: "apt-101",
-    service: "Comprehensive Check-up & 3D Scans",
-    dentist: "Dr. Sarah Jenkins",
-    date: "Thursday, 12 December",
-    time: "10:30",
-    duration: "45 min",
-    status: "Confirmed",
-    notes: "Suite 2 · Digital iTero scan & routine periodontal review",
-  },
-  {
-    id: "apt-102",
-    service: "Hygiene Therapy & Airflow® Polishing",
-    dentist: "Hannah Patel",
-    date: "Wednesday, 15 January",
-    time: "14:15",
-    duration: "45 min",
-    status: "Confirmed",
-    notes: "Suite 1 · Routine 6-month maintenance",
-  },
-];
-
-const pastVisits: Appointment[] = [
-  {
-    id: "apt-094",
-    service: "Hygiene Therapy & Airflow® Polishing",
-    dentist: "Hannah Patel",
-    date: "14 June 2026",
-    time: "09:30",
-    duration: "45 min",
-    status: "Completed",
-    notes: "No active caries; mild coffee staining lifted.",
-  },
-  {
-    id: "apt-081",
-    service: "Biomimetic Tooth-Colored Fillings",
-    dentist: "Dr. Sarah Jenkins",
-    date: "22 January 2026",
-    time: "11:00",
-    duration: "60 min",
-    status: "Completed",
-    notes: "Upper right first molar composite restoration.",
-  },
-];
-
-const receipts: ReceiptItem[] = [
-  {
-    id: "rec-2026-06",
-    date: "14 June 2026",
-    treatment: "Hygiene Therapy & Airflow® Polishing",
-    clinician: "Hannah Patel",
-    amount: "£85.00",
-    insurer: "Bupa Global",
-    reference: "CQ-INV-2026-0614",
-  },
-  {
-    id: "rec-2026-01",
-    date: "22 January 2026",
-    treatment: "Biomimetic Tooth-Colored Fillings",
-    clinician: "Dr. Sarah Jenkins",
-    amount: "£210.00",
-    insurer: "Bupa Global",
-    reference: "CQ-INV-2026-0122",
-  },
-];
-
 const rescheduleSlots = [
   "Friday, 13 December · 09:30",
   "Monday, 16 December · 11:00",
   "Tuesday, 17 December · 15:30",
-  "Thursday, 19 December · 10:00",
+  "Wednesday, 18 December · 10:30",
 ];
 
 const inputClassName =
@@ -128,134 +64,129 @@ const validTabs: PortalTab[] = ["appointments", "intake", "receipts", "profile"]
 
 export default function PatientPortalView({
   initialTab,
-}: {
-  initialTab?: string;
-}) {
+  initialPatient,
+  initialAppointments,
+}: PatientPortalViewProps) {
+  const router = useRouter();
   const resolvedInitialTab: PortalTab =
     initialTab && validTabs.includes(initialTab as PortalTab)
       ? (initialTab as PortalTab)
       : "appointments";
 
-  const storedAppointments = useSyncExternalStore(
-    subscribeBookingStore,
-    getStoredAppointments,
-    getServerAppointmentsSnapshot
-  );
-  const storedProfile = useSyncExternalStore(
-    subscribeBookingStore,
-    getStoredProfile,
-    getServerProfileSnapshot
-  );
-
   const [activeTab, setActiveTab] = useState<PortalTab>(resolvedInitialTab);
-  const [demoUpcoming, setDemoUpcoming] =
-    useState<Appointment[]>(initialUpcoming);
+  const [appointments, setAppointments] =
+    useState<AppointmentRecord[]>(initialAppointments);
   const [reschedulingId, setReschedulingId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState(rescheduleSlots[0]);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
 
   // Medical intake state
-  const [allergies, setAllergies] = useState("None known");
-  const [medications, setMedications] = useState("None");
-  const [comfortPrefs, setComfortPrefs] = useState(
-    "Noise-canceling headphones; prefer step-by-step explanation"
-  );
+  const [allergies, setAllergies] = useState(initialPatient.allergies);
+  const [medications, setMedications] = useState(initialPatient.medications);
+  const [comfortPrefs, setComfortPrefs] = useState(initialPatient.comfortPrefs);
   const [emergencyContact, setEmergencyContact] = useState(
-    "Sam Morgan · (020) 7946 0412"
+    initialPatient.emergencyContact
   );
   const [intakeSaved, setIntakeSaved] = useState(true);
 
-  // Profile state (overrides storedProfile when edited in-session)
-  const [profileEdits, setProfileEdits] = useState<{
-    fullName?: string;
-    email?: string;
-    phone?: string;
-    insurer?: string;
-    reminderChannel?: string;
-  }>({});
+  // Profile state
+  const [fullName, setFullName] = useState(
+    `${initialPatient.firstName} ${initialPatient.lastName}`.trim()
+  );
+  const [email] = useState(initialPatient.email);
+  const [phone, setPhone] = useState(initialPatient.phone);
+  const [insurer, setInsurer] = useState(initialPatient.insurer);
+  const [reminderChannel, setReminderChannel] = useState(
+    initialPatient.reminderChannel
+  );
   const [profileSaved, setProfileSaved] = useState(false);
 
-  const fullName =
-    profileEdits.fullName ?? storedProfile?.fullName ?? "Alex Morgan";
-  const email =
-    profileEdits.email ?? storedProfile?.email ?? "alex.morgan@example.com";
-  const phone =
-    profileEdits.phone ?? storedProfile?.phone ?? "(020) 7946 0518";
-  const insurer =
-    profileEdits.insurer ?? storedProfile?.insurer ?? "Bupa Global";
-  const reminderChannel =
-    profileEdits.reminderChannel ??
-    storedProfile?.reminderChannel ??
-    "Email & SMS";
+  const upcoming = appointments.filter((a) => a.status !== "Completed");
+  const pastVisits = appointments.filter((a) => a.status === "Completed");
 
-  const setFullName = (val: string) =>
-    setProfileEdits((p) => ({ ...p, fullName: val }));
-  const setEmail = (val: string) =>
-    setProfileEdits((p) => ({ ...p, email: val }));
-  const setPhone = (val: string) =>
-    setProfileEdits((p) => ({ ...p, phone: val }));
-  const setInsurer = (val: string) =>
-    setProfileEdits((p) => ({ ...p, insurer: val }));
-  const setReminderChannel = (val: string) =>
-    setProfileEdits((p) => ({ ...p, reminderChannel: val }));
+  const receipts: ReceiptItem[] = pastVisits.map((v) => ({
+    id: `rec-${v.id}`,
+    date: v.date,
+    treatment: v.service,
+    clinician: v.dentist,
+    amount: v.service.includes("Check-up") ? "£95.00" : "£85.00",
+    insurer: v.insurer || insurer,
+    reference: `INV-${v.ref}`,
+  }));
 
-  const upcoming: Appointment[] = [
-    ...storedAppointments.map((apt) => ({
-      id: apt.id,
-      service: apt.service,
-      dentist: apt.dentist,
-      date: apt.date,
-      time: apt.time,
-      duration: apt.duration,
-      status: apt.status,
-      notes: `${apt.ref} · ${apt.notes}`,
-    })),
-    ...demoUpcoming,
-  ];
-
-  function syncStoredUpdate(
+  async function handlePatchAppointment(
     id: string,
-    updater: (
-      apt: ReturnType<typeof getStoredAppointments>[number]
-    ) => ReturnType<typeof getStoredAppointments>[number]
+    payload: { status?: AppointmentStatus; date?: string; time?: string }
   ) {
-    const stored = getStoredAppointments();
-    if (stored.some((item) => item.id === id)) {
-      saveStoredAppointments(
-        stored.map((item) => (item.id === id ? updater(item) : item))
+    setActionError("");
+    try {
+      const res = await fetch(`/api/appointments/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        appointment?: AppointmentRecord;
+      };
+      if (!res.ok || !data.appointment) {
+        setActionError(data.error || "Unable to update appointment.");
+        return;
+      }
+      setAppointments((prev) =>
+        prev.map((apt) => (apt.id === id ? data.appointment! : apt))
       );
+      setReschedulingId(null);
+      setConfirmCancelId(null);
+    } catch {
+      setActionError("Network error while updating appointment.");
     }
   }
 
-  function handleRescheduleConfirm(id: string) {
-    const [newDate, newTime] = selectedSlot.split(" · ");
-    setDemoUpcoming((prev) =>
-      prev.map((apt) =>
-        apt.id === id
-          ? { ...apt, date: newDate, time: newTime, status: "Rescheduled" }
-          : apt
-      )
-    );
-    syncStoredUpdate(id, (item) => ({
-      ...item,
-      date: newDate,
-      time: newTime,
-      status: "Rescheduled",
-    }));
-    setReschedulingId(null);
+  async function handleSaveIntake(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const res = await fetch("/api/portal", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        allergies,
+        medications,
+        comfortPrefs,
+        emergencyContact,
+      }),
+    });
+    if (res.ok) {
+      setIntakeSaved(true);
+    }
   }
 
-  function handleCancelConfirm(id: string) {
-    setDemoUpcoming((prev) =>
-      prev.map((apt) =>
-        apt.id === id ? { ...apt, status: "Cancelled" } : apt
-      )
-    );
-    syncStoredUpdate(id, (item) => ({
-      ...item,
-      status: "Cancelled",
-    }));
-    setConfirmCancelId(null);
+  async function handleSaveProfile(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const parts = fullName.trim().split(/\s+/);
+    const firstName = parts[0] || initialPatient.firstName;
+    const lastName = parts.slice(1).join(" ") || initialPatient.lastName;
+
+    const res = await fetch("/api/portal", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        firstName,
+        lastName,
+        phone,
+        insurer,
+        reminderChannel,
+      }),
+    });
+    if (res.ok) {
+      setProfileSaved(true);
+    }
+  }
+
+  async function handleSignOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
   }
 
   function handleDownloadReceipt(item: ReceiptItem) {
@@ -284,7 +215,7 @@ export default function PatientPortalView({
     URL.revokeObjectURL(url);
   }
 
-  function handleDownloadCalendar(apt: Appointment) {
+  function handleDownloadCalendar(apt: AppointmentRecord) {
     const ics = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
@@ -301,7 +232,7 @@ export default function PatientPortalView({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `clinicq-${apt.id}.ics`;
+    link.download = `clinicq-${apt.ref}.ics`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -324,7 +255,7 @@ export default function PatientPortalView({
                 className="w-2 h-2 rounded-full bg-emerald-500"
                 aria-hidden="true"
               />
-              <span>Patient Portal · ID CQ-2048</span>
+              <span>Patient Portal · {email}</span>
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-clinic-brand">
               Welcome back, {fullName.split(" ")[0]}
@@ -343,13 +274,14 @@ export default function PatientPortalView({
               <span>Book an appointment</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
-            <Link
-              href="/login"
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-clinic-slate hover:text-clinic-brand bg-white/80 hover:bg-white border border-clinic-gray/25 rounded-xl transition-colors"
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-clinic-slate hover:text-clinic-brand bg-white/80 hover:bg-white border border-clinic-gray/25 rounded-xl transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
               <span>Sign out</span>
-            </Link>
+            </button>
           </div>
         </div>
 
@@ -395,157 +327,191 @@ export default function PatientPortalView({
                 </p>
               </div>
 
-              <div className="space-y-4">
-                {upcoming.map((apt) => (
-                  <div
-                    key={apt.id}
-                    className="rounded-2xl border border-clinic-gray/20 bg-white/90 p-6 space-y-4 shadow-xs"
+              {actionError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-clinic-danger/10 border border-clinic-danger/25 text-xs sm:text-sm text-clinic-danger font-medium"
+                >
+                  {actionError}
+                </div>
+              )}
+
+              {upcoming.length === 0 ? (
+                <div className="rounded-2xl border border-clinic-gray/20 bg-white/85 p-8 text-center space-y-3">
+                  <p className="text-sm text-clinic-gray">
+                    You have no upcoming visits scheduled.
+                  </p>
+                  <Link
+                    href="/book"
+                    className="inline-flex items-center gap-2 text-sm font-semibold text-clinic-brand hover:text-clinic-CTA"
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <span className="font-mono text-[11px] uppercase tracking-wider text-clinic-gray">
-                          {apt.dentist}
+                    <span>Book your next appointment</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {upcoming.map((apt) => (
+                    <div
+                      key={apt.id}
+                      className="rounded-2xl border border-clinic-gray/20 bg-white/90 p-6 space-y-4 shadow-xs"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <span className="font-mono text-[11px] uppercase tracking-wider text-clinic-gray">
+                            {apt.ref} · {apt.dentist}
+                          </span>
+                          <h3 className="font-sans text-base sm:text-lg font-semibold text-clinic-brand">
+                            {apt.service}
+                          </h3>
+                        </div>
+
+                        <span
+                          className={`self-start font-mono text-xs font-medium px-3 py-1 rounded-full border ${
+                            apt.status === "Cancelled"
+                              ? "bg-clinic-danger/10 text-clinic-danger border-clinic-danger/20"
+                              : apt.status === "Rescheduled"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}
+                        >
+                          {apt.status}
                         </span>
-                        <h3 className="font-sans text-base sm:text-lg font-semibold text-clinic-brand">
-                          {apt.service}
-                        </h3>
                       </div>
 
-                      <span
-                        className={`self-start font-mono text-xs font-medium px-3 py-1 rounded-full border ${
-                          apt.status === "Cancelled"
-                            ? "bg-clinic-danger/10 text-clinic-danger border-clinic-danger/20"
-                            : apt.status === "Rescheduled"
-                            ? "bg-amber-50 text-amber-800 border-amber-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        }`}
-                      >
-                        {apt.status}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs sm:text-sm text-clinic-slate/85">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="w-4 h-4 text-clinic-CTA" />
-                        <span>{apt.date}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-clinic-brand" />
-                        <span>
-                          {apt.time} ({apt.duration})
+                      <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs sm:text-sm text-clinic-slate/85">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="w-4 h-4 text-clinic-CTA" />
+                          <span>{apt.date}</span>
                         </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-clinic-gray">
-                        <MapPin className="w-4 h-4" />
-                        <span>{clinicData.address.line1}</span>
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-clinic-gray leading-relaxed">
-                      {apt.notes}
-                    </p>
-
-                    {apt.status !== "Cancelled" && (
-                      <div className="pt-3 border-t border-clinic-gray/15 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReschedulingId(
-                              reschedulingId === apt.id ? null : apt.id
-                            );
-                            setConfirmCancelId(null);
-                          }}
-                          className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-clinic-brand bg-clinic-brand/5 hover:bg-clinic-brand hover:text-clinic-bg border border-clinic-brand/20 rounded-xl transition-colors cursor-pointer"
-                        >
-                          Reschedule
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadCalendar(apt)}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-clinic-slate hover:text-clinic-brand border border-clinic-gray/25 rounded-xl hover:bg-white transition-colors cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Add to calendar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmCancelId(
-                              confirmCancelId === apt.id ? null : apt.id
-                            );
-                            setReschedulingId(null);
-                          }}
-                          className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-clinic-gray hover:text-clinic-danger transition-colors cursor-pointer ml-auto"
-                        >
-                          Cancel visit
-                        </button>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Clock className="w-4 h-4 text-clinic-brand" />
+                          <span>
+                            {apt.time} ({apt.duration})
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-clinic-gray">
+                          <MapPin className="w-4 h-4" />
+                          <span>{clinicData.address.line1}</span>
+                        </span>
                       </div>
-                    )}
 
-                    {/* Inline Reschedule Drawer */}
-                    {reschedulingId === apt.id && (
-                      <div className="p-4 rounded-xl bg-clinic-brand/[0.03] border border-clinic-brand/15 space-y-3">
-                        <p className="text-xs font-mono uppercase tracking-wider text-clinic-brand font-semibold">
-                          Choose a new available slot
-                        </p>
-                        <select
-                          value={selectedSlot}
-                          onChange={(e) => setSelectedSlot(e.target.value)}
-                          className={inputClassName}
-                        >
-                          {rescheduleSlots.map((slot) => (
-                            <option key={slot} value={slot}>
-                              {slot}
-                            </option>
-                          ))}
-                        </select>
-                        <div className="flex gap-2">
+                      <p className="text-xs text-clinic-gray leading-relaxed">
+                        {apt.notes}
+                      </p>
+
+                      {apt.status !== "Cancelled" && (
+                        <div className="pt-3 border-t border-clinic-gray/15 flex flex-wrap items-center gap-3">
                           <button
                             type="button"
-                            onClick={() => handleRescheduleConfirm(apt.id)}
-                            className="px-4 py-2 text-xs font-semibold bg-clinic-brand text-clinic-bg rounded-xl hover:bg-clinic-slate cursor-pointer"
+                            onClick={() => {
+                              setReschedulingId(
+                                reschedulingId === apt.id ? null : apt.id
+                              );
+                              setConfirmCancelId(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-clinic-brand bg-clinic-brand/5 hover:bg-clinic-brand hover:text-clinic-bg border border-clinic-brand/20 rounded-xl transition-colors cursor-pointer"
                           >
-                            Confirm new time
+                            Reschedule
                           </button>
                           <button
                             type="button"
-                            onClick={() => setReschedulingId(null)}
-                            className="px-4 py-2 text-xs font-medium text-clinic-gray hover:text-clinic-slate cursor-pointer"
+                            onClick={() => handleDownloadCalendar(apt)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-clinic-slate hover:text-clinic-brand border border-clinic-gray/25 rounded-xl hover:bg-white transition-colors cursor-pointer"
                           >
-                            Keep current time
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Add to calendar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmCancelId(
+                                confirmCancelId === apt.id ? null : apt.id
+                              );
+                              setReschedulingId(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-clinic-gray hover:text-clinic-danger transition-colors cursor-pointer ml-auto"
+                          >
+                            Cancel visit
                           </button>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Inline Cancel Confirmation */}
-                    {confirmCancelId === apt.id && (
-                      <div className="p-4 rounded-xl bg-clinic-danger/5 border border-clinic-danger/20 space-y-3">
-                        <p className="text-xs text-clinic-slate">
-                          Cancel this appointment? You can rebook anytime from
-                          the schedule.
-                        </p>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleCancelConfirm(apt.id)}
-                            className="px-4 py-2 text-xs font-semibold bg-clinic-danger text-white rounded-xl hover:opacity-90 cursor-pointer"
+                      {reschedulingId === apt.id && (
+                        <div className="p-4 rounded-xl bg-clinic-brand/[0.03] border border-clinic-brand/15 space-y-3">
+                          <p className="text-xs font-mono uppercase tracking-wider text-clinic-brand font-semibold">
+                            Choose a new available slot
+                          </p>
+                          <select
+                            value={selectedSlot}
+                            onChange={(e) => setSelectedSlot(e.target.value)}
+                            className={inputClassName}
                           >
-                            Yes, cancel visit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmCancelId(null)}
-                            className="px-4 py-2 text-xs font-medium text-clinic-slate cursor-pointer"
-                          >
-                            Keep appointment
-                          </button>
+                            {rescheduleSlots.map((slot) => (
+                              <option key={slot} value={slot}>
+                                {slot}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const [newDate, newTime] =
+                                  selectedSlot.split(" · ");
+                                void handlePatchAppointment(apt.id, {
+                                  status: "Rescheduled",
+                                  date: newDate,
+                                  time: newTime,
+                                });
+                              }}
+                              className="px-4 py-2 text-xs font-semibold bg-clinic-brand text-clinic-bg rounded-xl hover:bg-clinic-slate cursor-pointer"
+                            >
+                              Confirm new time
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReschedulingId(null)}
+                              className="px-4 py-2 text-xs font-medium text-clinic-gray hover:text-clinic-slate cursor-pointer"
+                            >
+                              Keep current time
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+                      )}
+
+                      {confirmCancelId === apt.id && (
+                        <div className="p-4 rounded-xl bg-clinic-danger/5 border border-clinic-danger/20 space-y-3">
+                          <p className="text-xs text-clinic-slate">
+                            Cancel this appointment? You can rebook anytime from
+                            the schedule.
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handlePatchAppointment(apt.id, {
+                                  status: "Cancelled",
+                                })
+                              }
+                              className="px-4 py-2 text-xs font-semibold bg-clinic-danger text-white rounded-xl hover:opacity-90 cursor-pointer"
+                            >
+                              Yes, cancel visit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelId(null)}
+                              className="px-4 py-2 text-xs font-medium text-clinic-slate cursor-pointer"
+                            >
+                              Keep appointment
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Past Visits Sidebar */}
@@ -554,23 +520,29 @@ export default function PatientPortalView({
                 Past visits
               </h2>
               <div className="rounded-2xl border border-clinic-gray/20 bg-white/80 divide-y divide-clinic-gray/15 shadow-xs">
-                {pastVisits.map((visit) => (
-                  <div key={visit.id} className="p-5 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-mono text-clinic-gray">
-                      <span>{visit.date}</span>
-                      <span className="text-emerald-700">{visit.status}</span>
+                {pastVisits.length === 0 ? (
+                  <p className="p-5 text-xs text-clinic-gray">
+                    Completed visits will appear here.
+                  </p>
+                ) : (
+                  pastVisits.map((visit) => (
+                    <div key={visit.id} className="p-5 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-mono text-clinic-gray">
+                        <span>{visit.date}</span>
+                        <span className="text-emerald-700">{visit.status}</span>
+                      </div>
+                      <p className="text-sm font-semibold text-clinic-brand">
+                        {visit.service}
+                      </p>
+                      <p className="text-xs text-clinic-slate/80">
+                        {visit.dentist}
+                      </p>
+                      <p className="text-xs text-clinic-gray leading-relaxed pt-1">
+                        {visit.notes}
+                      </p>
                     </div>
-                    <p className="text-sm font-semibold text-clinic-brand">
-                      {visit.service}
-                    </p>
-                    <p className="text-xs text-clinic-slate/80">
-                      {visit.dentist}
-                    </p>
-                    <p className="text-xs text-clinic-gray leading-relaxed pt-1">
-                      {visit.notes}
-                    </p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -579,10 +551,7 @@ export default function PatientPortalView({
         {/* Tab 2: Medical Intake */}
         {activeTab === "intake" && (
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setIntakeSaved(true);
-            }}
+            onSubmit={handleSaveIntake}
             className="max-w-3xl rounded-3xl border border-clinic-gray/20 bg-white/90 p-6 sm:p-8 space-y-6 shadow-xs"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-clinic-gray/15">
@@ -698,46 +667,55 @@ export default function PatientPortalView({
                 Itemized receipts
               </h2>
               <p className="text-xs sm:text-sm text-clinic-gray">
-                Formatted for private health fund claims ({clinicData.insurance.slice(0, 4).join(", ")}).
+                Formatted for private health fund claims (
+                {clinicData.insurance.slice(0, 4).join(", ")}).
               </p>
             </div>
 
             <div className="rounded-2xl border border-clinic-gray/20 bg-white/90 divide-y divide-clinic-gray/15 shadow-xs">
-              {receipts.map((item) => (
-                <div
-                  key={item.id}
-                  className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-clinic-gray">
-                      <span>{item.date}</span>
-                      <span>·</span>
-                      <span>{item.reference}</span>
-                      <span className="bg-clinic-brand/5 text-clinic-brand border border-clinic-brand/15 px-2 py-0.5 rounded-full">
-                        {item.insurer}
-                      </span>
+              {receipts.length === 0 ? (
+                <p className="p-6 text-sm text-clinic-gray">
+                  Receipts for completed visits will appear here.
+                </p>
+              ) : (
+                receipts.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-clinic-gray">
+                        <span>{item.date}</span>
+                        <span>·</span>
+                        <span>{item.reference}</span>
+                        <span className="bg-clinic-brand/5 text-clinic-brand border border-clinic-brand/15 px-2 py-0.5 rounded-full">
+                          {item.insurer}
+                        </span>
+                      </div>
+                      <h3 className="text-sm sm:text-base font-semibold text-clinic-brand">
+                        {item.treatment}
+                      </h3>
+                      <p className="text-xs text-clinic-gray">
+                        {item.clinician}
+                      </p>
                     </div>
-                    <h3 className="text-sm sm:text-base font-semibold text-clinic-brand">
-                      {item.treatment}
-                    </h3>
-                    <p className="text-xs text-clinic-gray">{item.clinician}</p>
-                  </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-4">
-                    <span className="font-mono text-base font-semibold text-clinic-brand">
-                      {item.amount}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadReceipt(item)}
-                      className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-clinic-brand bg-clinic-brand/5 hover:bg-clinic-brand hover:text-clinic-bg border border-clinic-brand/20 rounded-xl transition-colors cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download</span>
-                    </button>
+                    <div className="flex items-center justify-between sm:justify-end gap-4">
+                      <span className="font-mono text-base font-semibold text-clinic-brand">
+                        {item.amount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadReceipt(item)}
+                        className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-clinic-brand bg-clinic-brand/5 hover:bg-clinic-brand hover:text-clinic-bg border border-clinic-brand/20 rounded-xl transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         )}
@@ -745,10 +723,7 @@ export default function PatientPortalView({
         {/* Tab 4: Profile & Preferences */}
         {activeTab === "profile" && (
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setProfileSaved(true);
-            }}
+            onSubmit={handleSaveProfile}
             className="max-w-3xl rounded-3xl border border-clinic-gray/20 bg-white/90 p-6 sm:p-8 space-y-6 shadow-xs"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-clinic-gray/15">
@@ -799,11 +774,8 @@ export default function PatientPortalView({
                   id="profile-email"
                   type="email"
                   value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    setProfileSaved(false);
-                  }}
-                  className={inputClassName}
+                  disabled
+                  className={`${inputClassName} bg-clinic-bg/60 text-clinic-gray cursor-not-allowed`}
                 />
               </div>
 

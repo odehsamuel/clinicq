@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { servicesData } from "@/content/services";
 import { homeContent } from "@/content/home";
+import { getDb } from "@/lib/db";
 import BookingFlow from "@/components/BookingFlow";
 
 export const metadata: Metadata = {
@@ -18,8 +19,16 @@ interface BookPageProps {
   }>;
 }
 
+export const dynamic = "force-dynamic";
+
 export default async function BookingPage({ searchParams }: BookPageProps) {
   const params = await searchParams;
+  const db = getDb();
+  const takenSlots = db
+    .prepare(
+      `SELECT dentist, date, time FROM appointments WHERE status != 'Cancelled'`
+    )
+    .all() as Array<{ dentist: string; date: string; time: string }>;
 
   return (
     <section className="w-full bg-clinic-bg text-clinic-slate py-10 sm:py-14 lg:py-16">
@@ -45,6 +54,7 @@ export default async function BookingPage({ searchParams }: BookPageProps) {
         <BookingFlow
           services={servicesData.services}
           dentists={homeContent.dentists.list}
+          initialTakenSlots={takenSlots}
           initialService={params.service}
           initialDentist={params.dentist}
           initialDate={params.date}

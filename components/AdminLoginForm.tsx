@@ -17,22 +17,43 @@ export default function AdminLoginForm() {
   const [showResetHelp, setShowResetHelp] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [showStaffNote, setShowStaffNote] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  function handleLogin(event: React.FormEvent<HTMLFormElement>) {
+  async function handleLogin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
 
     if (!email.trim()) {
-      setError("Please enter your clinic email or staff username.");
+      setError("Please enter your clinic email.");
       return;
     }
-    if (password.length < 4) {
+    if (!password) {
       setError("Please enter your staff password.");
       return;
     }
 
-    router.push("/admin/dashboard");
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Invalid staff credentials.");
+        return;
+      }
+
+      router.push("/admin/dashboard");
+      router.refresh();
+    } catch {
+      setError("Network error while signing in. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -85,11 +106,11 @@ export default function AdminLoginForm() {
               htmlFor="staff-email"
               className="block text-xs font-mono uppercase tracking-wider text-clinic-brand font-medium"
             >
-              Clinic email or username
+              Clinic email
             </label>
             <input
               id="staff-email"
-              type="text"
+              type="email"
               autoComplete="username"
               required
               value={email}
@@ -172,11 +193,19 @@ export default function AdminLoginForm() {
 
           <button
             type="submit"
-            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold bg-clinic-brand text-clinic-bg hover:bg-clinic-slate border border-clinic-brand rounded-xl shadow-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
+            disabled={submitting}
+            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold bg-clinic-brand text-clinic-bg hover:bg-clinic-slate disabled:opacity-60 border border-clinic-brand rounded-xl shadow-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
           >
-            <span>Open Reception Dashboard</span>
+            <span>
+              {submitting ? "Signing in..." : "Open Reception Dashboard"}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
+
+          <p className="text-[11px] font-mono text-clinic-gray bg-clinic-bg/80 border border-clinic-gray/15 rounded-xl px-3 py-2">
+            Demo staff: <span className="text-clinic-brand">reception@clinicqdental.com</span> ·{" "}
+            <span className="text-clinic-brand">AdminClinicQ2026!</span>
+          </p>
         </form>
 
         <div className="pt-4 border-t border-clinic-gray/15 space-y-2 text-xs text-clinic-gray">

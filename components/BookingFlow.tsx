@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -16,16 +16,6 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { clinicData } from "@/content/clinic";
-import {
-  generateBookingRef,
-  getServerAppointmentsSnapshot,
-  getStoredAppointments,
-  isSlotTaken,
-  saveOrLinkPatientProfile,
-  saveStoredAppointments,
-  subscribeBookingStore,
-  type StoredAppointment,
-} from "@/lib/bookingStore";
 
 interface ServiceOption {
   id: string;
@@ -42,9 +32,16 @@ interface DentistOption {
   availability: string;
 }
 
+interface TakenSlot {
+  dentist: string;
+  date: string;
+  time: string;
+}
+
 interface BookingFlowProps {
   services: ServiceOption[];
   dentists: DentistOption[];
+  initialTakenSlots: TakenSlot[];
   initialService?: string;
   initialDentist?: string;
   initialDate?: string;
@@ -80,9 +77,26 @@ function normalizeDentistMatch(
   return found ? found.name : "First available clinician";
 }
 
+function isSlotTaken(
+  dentist: string,
+  date: string,
+  time: string,
+  takenSlots: TakenSlot[]
+): boolean {
+  if (dentist === "First available clinician") return false;
+  return takenSlots.some(
+    (s) =>
+      s.date === date &&
+      s.time === time &&
+      (s.dentist.toLowerCase() === dentist.toLowerCase() ||
+        s.dentist === "First available clinician")
+  );
+}
+
 export default function BookingFlow({
   services,
   dentists,
+  initialTakenSlots,
   initialService,
   initialDentist,
   initialDate,
@@ -104,11 +118,7 @@ export default function BookingFlow({
         `${d.day} ${d.num}`.toLowerCase() === initialDate?.toLowerCase()
     )?.label || availableDates[0].label;
 
-  const appointments = useSyncExternalStore(
-    subscribeBookingStore,
-    getStoredAppointments,
-    getServerAppointmentsSnapshot
-  );
+  const [takenSlots, setTakenSlots] = useState<TakenSlot[]>(initialTakenSlots);
   const [selectedService, setSelectedService] = useState(matchedService);
   const [selectedDentist, setSelectedDentist] = useState(matchedDentist);
   const [selectedDate, setSelectedDate] = useState(matchedDate);
@@ -124,6 +134,7 @@ export default function BookingFlow({
   const [phone, setPhone] = useState("");
   const [insurer, setInsurer] = useState("Self-pay");
   const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [confirmedBooking, setConfirmedBooking] = useState<{
     ref: string;
@@ -132,7 +143,21 @@ export default function BookingFlow({
 
   const activeServiceObj = services.find((s) => s.name === selectedService);
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function refreshTakenSlots() {
+    try {
+      const res = await fetch("/api/appointments");
+      if (res.ok) {
+        const data = (await res.json()) as { takenSlots?: TakenSlot[] };
+        if (Array.isArray(data.takenSlots)) {
+          setTakenSlots(data.takenSlots);
+        }
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
@@ -149,47 +174,54 @@ export default function BookingFlow({
       return;
     }
 
-    // Re-check real-time slot lock right before confirming
-    const latestAppointments = getStoredAppointments();
-    if (
-      isSlotTaken(selectedDentist, selectedDate, selectedSlot, latestAppointments)
-    ) {
-      setError(
-        `The ${selectedSlot} slot on ${selectedDate} with ${selectedDentist} was just reserved. Please select another open time above.`
-      );
-      return;
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/appointments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service: selectedService,
+          dentist: selectedDentist,
+          date: selectedDate,
+          time: selectedSlot,
+          duration: activeServiceObj?.duration || "45 min",
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          insurer,
+          notes: notes.trim(),
+        }),
+      });
+
+      const data = (await res.json()) as {
+        error?: string;
+        appointment?: { ref: string };
+        isNewProfile?: boolean;
+      };
+
+      if (!res.ok) {
+        if (res.status === 409) {
+          await refreshTakenSlots();
+        }
+        setError(data.error || "Unable to confirm appointment.");
+        return;
+      }
+
+      setTakenSlots((prev) => [
+        ...prev,
+        { dentist: selectedDentist, date: selectedDate, time: selectedSlot },
+      ]);
+
+      setConfirmedBooking({
+        ref: data.appointment?.ref || "CQ-CONFIRMED",
+        isNewProfile: Boolean(data.isNewProfile),
+      });
+    } catch {
+      setError("Network error while confirming your appointment. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
-
-    const fullName = `${firstName.trim()} ${lastName.trim()}`;
-    const ref = generateBookingRef();
-    const newAppointment: StoredAppointment = {
-      id: `apt-${Date.now()}`,
-      ref,
-      service: selectedService,
-      dentist: selectedDentist,
-      date: selectedDate,
-      time: selectedSlot,
-      duration: activeServiceObj?.duration || "45 min",
-      patientName: fullName,
-      email: email.trim(),
-      phone: phone.trim(),
-      insurer,
-      notes: notes.trim() || "Online reservation · Suite check-in",
-      status: "Confirmed",
-      createdAt: new Date().toISOString(),
-    };
-
-    const updated = [newAppointment, ...latestAppointments];
-    saveStoredAppointments(updated);
-
-    const { isNew } = saveOrLinkPatientProfile({
-      fullName,
-      email: email.trim(),
-      phone: phone.trim(),
-      insurer,
-    });
-
-    setConfirmedBooking({ ref, isNewProfile: isNew });
   }
 
   function handleDownloadCalendar() {
@@ -267,7 +299,6 @@ export default function BookingFlow({
           </div>
         </div>
 
-        {/* Notifications & Next Steps Summary */}
         <div className="rounded-2xl border border-clinic-brand/15 bg-clinic-brand/[0.02] p-4 sm:p-5 space-y-2.5 text-xs text-clinic-slate/85">
           <p className="font-mono uppercase tracking-wider text-clinic-brand font-semibold">
             Automated confirmations queued
@@ -330,7 +361,6 @@ export default function BookingFlow({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-      {/* Left Column: 4-step booking form */}
       <form
         onSubmit={handleSubmit}
         noValidate
@@ -484,7 +514,7 @@ export default function BookingFlow({
                     selectedDentist,
                     selectedDate,
                     slot,
-                    appointments
+                    takenSlots
                   );
                   return (
                     <button
@@ -517,7 +547,7 @@ export default function BookingFlow({
                     selectedDentist,
                     selectedDate,
                     slot,
-                    appointments
+                    takenSlots
                   );
                   return (
                     <button
@@ -684,9 +714,10 @@ export default function BookingFlow({
 
         <button
           type="submit"
-          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] border border-clinic-CTA rounded-xl shadow-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
+          disabled={submitting}
+          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] disabled:opacity-60 border border-clinic-CTA rounded-xl shadow-sm transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
         >
-          <span>Confirm appointment</span>
+          <span>{submitting ? "Confirming slot..." : "Confirm appointment"}</span>
           <ArrowRight className="w-4 h-4" />
         </button>
       </form>

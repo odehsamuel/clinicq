@@ -2,12 +2,14 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Eye, EyeOff } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Eye, EyeOff } from "lucide-react";
 
 const inputClassName =
   "w-full min-h-[44px] px-3.5 py-2.5 text-sm text-clinic-slate bg-white border border-clinic-gray/30 rounded-xl placeholder:text-clinic-gray/60 focus:outline-none focus:border-clinic-brand focus:ring-2 focus:ring-clinic-brand/15 transition-colors";
 
 export default function PatientSignupForm() {
+  const router = useRouter();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -17,10 +19,10 @@ export default function PatientSignupForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [consent, setConsent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [createdName, setCreatedName] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
@@ -49,45 +51,34 @@ export default function PatientSignupForm() {
       return;
     }
 
-    setCreatedName(firstName.trim());
-  }
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          dob: dob || undefined,
+          password,
+        }),
+      });
 
-  if (createdName) {
-    return (
-      <div className="space-y-6 py-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-mono">
-          <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>Profile ready</span>
-        </div>
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Unable to create account.");
+        return;
+      }
 
-        <div className="space-y-2">
-          <h2 className="font-serif text-2xl font-semibold text-clinic-brand">
-            Welcome to ClinicQ, {createdName}
-          </h2>
-          <p className="text-sm text-clinic-gray leading-relaxed">
-            Your patient portal profile has been set up for{" "}
-            <span className="font-medium text-clinic-slate">{email.trim()}</span>.
-            You can now book an appointment or sign in anytime.
-          </p>
-        </div>
-
-        <div className="pt-2 flex flex-col sm:flex-row gap-3">
-          <Link
-            href="/portal"
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] rounded-xl shadow-xs transition-colors"
-          >
-            <span>Open Patient Portal</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-          <Link
-            href="/book"
-            className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 text-sm font-medium text-clinic-brand hover:bg-clinic-brand/5 border border-clinic-gray/25 rounded-xl transition-colors"
-          >
-            Book your first visit
-          </Link>
-        </div>
-      </div>
-    );
+      router.push("/portal");
+      router.refresh();
+    } catch {
+      setError("Network error while creating your account. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -199,7 +190,8 @@ export default function PatientSignupForm() {
           htmlFor="signup-dob"
           className="block text-xs font-mono uppercase tracking-wider text-clinic-brand font-medium"
         >
-          Date of birth <span className="text-clinic-gray font-normal">(optional)</span>
+          Date of birth{" "}
+          <span className="text-clinic-gray font-normal">(optional)</span>
         </label>
         <input
           id="signup-dob"
@@ -282,9 +274,10 @@ export default function PatientSignupForm() {
 
       <button
         type="submit"
-        className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] border border-clinic-CTA rounded-xl shadow-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
+        disabled={submitting}
+        className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] disabled:opacity-60 border border-clinic-CTA rounded-xl shadow-xs transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-clinic-CTA focus-visible:outline-offset-2"
       >
-        <span>Create patient account</span>
+        <span>{submitting ? "Creating account..." : "Create patient account"}</span>
         <ArrowRight className="w-4 h-4" />
       </button>
 
