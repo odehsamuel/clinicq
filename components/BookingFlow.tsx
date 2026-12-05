@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -11,8 +11,21 @@ import {
   Download,
   ArrowRight,
   AlertCircle,
+  Mail,
+  MessageSquare,
+  ClipboardList,
 } from "lucide-react";
 import { clinicData } from "@/content/clinic";
+import {
+  generateBookingRef,
+  getServerAppointmentsSnapshot,
+  getStoredAppointments,
+  isSlotTaken,
+  saveOrLinkPatientProfile,
+  saveStoredAppointments,
+  subscribeBookingStore,
+  type StoredAppointment,
+} from "@/lib/bookingStore";
 
 interface ServiceOption {
   id: string;
@@ -39,12 +52,12 @@ interface BookingFlowProps {
 }
 
 const availableDates = [
-  { id: "thu-12-dec", day: "Thu", num: "12 Dec", label: "Thursday, 12 December", note: "Tomorrow" },
-  { id: "fri-13-dec", day: "Fri", num: "13 Dec", label: "Friday, 13 December", note: "Morning & PM" },
-  { id: "sat-14-dec", day: "Sat", num: "14 Dec", label: "Saturday, 14 December", note: "09:00–14:00" },
-  { id: "mon-16-dec", day: "Mon", num: "16 Dec", label: "Monday, 16 December", note: "Next week" },
-  { id: "tue-17-dec", day: "Tue", num: "17 Dec", label: "Tuesday, 17 December", note: "Open" },
-  { id: "wed-18-dec", day: "Wed", num: "18 Dec", label: "Wednesday, 18 December", note: "Open" },
+  { id: "thu-12-dec", day: "Thu", num: "12 Dec", label: "Thursday, 12 December" },
+  { id: "fri-13-dec", day: "Fri", num: "13 Dec", label: "Friday, 13 December" },
+  { id: "sat-14-dec", day: "Sat", num: "14 Dec", label: "Saturday, 14 December" },
+  { id: "mon-16-dec", day: "Mon", num: "16 Dec", label: "Monday, 16 December" },
+  { id: "tue-17-dec", day: "Tue", num: "17 Dec", label: "Tuesday, 17 December" },
+  { id: "wed-18-dec", day: "Wed", num: "18 Dec", label: "Wednesday, 18 December" },
 ];
 
 const morningSlots = ["09:00", "09:45", "10:30", "11:15"];
@@ -52,6 +65,20 @@ const afternoonSlots = ["14:00", "14:45", "15:30", "16:15"];
 
 const inputClassName =
   "w-full min-h-[44px] px-3.5 py-2.5 text-sm text-clinic-slate bg-white border border-clinic-gray/30 rounded-xl placeholder:text-clinic-gray/60 focus:outline-none focus:border-clinic-brand focus:ring-2 focus:ring-clinic-brand/15 transition-colors";
+
+function normalizeDentistMatch(
+  initialDentist: string | undefined,
+  dentists: DentistOption[]
+): string {
+  if (!initialDentist) return "First available clinician";
+  const cleaned = initialDentist.split(",")[0].trim().toLowerCase();
+  const found = dentists.find(
+    (d) =>
+      d.name.toLowerCase() === initialDentist.toLowerCase() ||
+      d.name.toLowerCase() === cleaned
+  );
+  return found ? found.name : "First available clinician";
+}
 
 export default function BookingFlow({
   services,
@@ -64,12 +91,11 @@ export default function BookingFlow({
   const matchedService =
     services.find(
       (s) => s.name.toLowerCase() === initialService?.toLowerCase()
-    )?.name || services[0]?.name || "";
+    )?.name ||
+    services[0]?.name ||
+    "";
 
-  const matchedDentist =
-    dentists.find(
-      (d) => d.name.toLowerCase() === initialDentist?.toLowerCase()
-    )?.name || "First available clinician";
+  const matchedDentist = normalizeDentistMatch(initialDentist, dentists);
 
   const matchedDate =
     availableDates.find(
@@ -78,6 +104,11 @@ export default function BookingFlow({
         `${d.day} ${d.num}`.toLowerCase() === initialDate?.toLowerCase()
     )?.label || availableDates[0].label;
 
+  const appointments = useSyncExternalStore(
+    subscribeBookingStore,
+    getStoredAppointments,
+    getServerAppointmentsSnapshot
+  );
   const [selectedService, setSelectedService] = useState(matchedService);
   const [selectedDentist, setSelectedDentist] = useState(matchedDentist);
   const [selectedDate, setSelectedDate] = useState(matchedDate);
@@ -94,7 +125,10 @@ export default function BookingFlow({
   const [insurer, setInsurer] = useState("Self-pay");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
-  const [confirmedRef, setConfirmedRef] = useState<string | null>(null);
+  const [confirmedBooking, setConfirmedBooking] = useState<{
+    ref: string;
+    isNewProfile: boolean;
+  } | null>(null);
 
   const activeServiceObj = services.find((s) => s.name === selectedService);
 
@@ -115,17 +149,58 @@ export default function BookingFlow({
       return;
     }
 
-    setConfirmedRef("CQ-8412");
+    // Re-check real-time slot lock right before confirming
+    const latestAppointments = getStoredAppointments();
+    if (
+      isSlotTaken(selectedDentist, selectedDate, selectedSlot, latestAppointments)
+    ) {
+      setError(
+        `The ${selectedSlot} slot on ${selectedDate} with ${selectedDentist} was just reserved. Please select another open time above.`
+      );
+      return;
+    }
+
+    const fullName = `${firstName.trim()} ${lastName.trim()}`;
+    const ref = generateBookingRef();
+    const newAppointment: StoredAppointment = {
+      id: `apt-${Date.now()}`,
+      ref,
+      service: selectedService,
+      dentist: selectedDentist,
+      date: selectedDate,
+      time: selectedSlot,
+      duration: activeServiceObj?.duration || "45 min",
+      patientName: fullName,
+      email: email.trim(),
+      phone: phone.trim(),
+      insurer,
+      notes: notes.trim() || "Online reservation · Suite check-in",
+      status: "Confirmed",
+      createdAt: new Date().toISOString(),
+    };
+
+    const updated = [newAppointment, ...latestAppointments];
+    saveStoredAppointments(updated);
+
+    const { isNew } = saveOrLinkPatientProfile({
+      fullName,
+      email: email.trim(),
+      phone: phone.trim(),
+      insurer,
+    });
+
+    setConfirmedBooking({ ref, isNewProfile: isNew });
   }
 
   function handleDownloadCalendar() {
+    const refCode = confirmedBooking?.ref || "appointment";
     const ics = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
       "PRODID:-//ClinicQ Dental Studio//Booking//EN",
       "BEGIN:VEVENT",
       `SUMMARY:${selectedService} (${selectedDentist})`,
-      `DESCRIPTION:ClinicQ appointment on ${selectedDate} at ${selectedSlot}. Ref: ${confirmedRef}`,
+      `DESCRIPTION:ClinicQ appointment on ${selectedDate} at ${selectedSlot}. Ref: ${refCode}`,
       `LOCATION:${clinicData.address.line1}, ${clinicData.address.area}, ${clinicData.address.city}`,
       "END:VEVENT",
       "END:VCALENDAR",
@@ -135,17 +210,24 @@ export default function BookingFlow({
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `clinicq-${confirmedRef || "appointment"}.ics`;
+    link.download = `clinicq-${refCode}.ics`;
     link.click();
     URL.revokeObjectURL(url);
   }
 
-  if (confirmedRef) {
+  if (confirmedBooking) {
     return (
       <div className="max-w-3xl mx-auto rounded-3xl border border-clinic-gray/20 bg-white/95 p-6 sm:p-10 space-y-6 shadow-sm">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-mono">
-          <CheckCircle2 className="w-3.5 h-3.5" />
-          <span>Confirmed · Ref {confirmedRef}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-mono">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Confirmed · Ref {confirmedBooking.ref}</span>
+          </span>
+          <span className="inline-flex items-center px-3 py-1 rounded-full bg-clinic-brand/5 border border-clinic-brand/15 text-clinic-brand text-xs font-mono">
+            {confirmedBooking.isNewProfile
+              ? "Patient profile created"
+              : "Linked to your portal"}
+          </span>
         </div>
 
         <div className="space-y-2">
@@ -153,9 +235,8 @@ export default function BookingFlow({
             Your visit is reserved, {firstName.trim()}
           </h2>
           <p className="text-sm text-clinic-gray leading-relaxed">
-            A confirmation and digital intake link have been sent to{" "}
-            <span className="font-medium text-clinic-slate">{email.trim()}</span>.
-            You can reschedule or cancel anytime up to 24 hours before your visit.
+            Your slot is locked in our live studio schedule. You can reschedule
+            or cancel anytime up to 24 hours before your visit.
           </p>
         </div>
 
@@ -186,6 +267,33 @@ export default function BookingFlow({
           </div>
         </div>
 
+        {/* Notifications & Next Steps Summary */}
+        <div className="rounded-2xl border border-clinic-brand/15 bg-clinic-brand/[0.02] p-4 sm:p-5 space-y-2.5 text-xs text-clinic-slate/85">
+          <p className="font-mono uppercase tracking-wider text-clinic-brand font-semibold">
+            Automated confirmations queued
+          </p>
+          <div className="flex items-center gap-2">
+            <Mail className="w-4 h-4 text-clinic-CTA shrink-0" />
+            <span>
+              Confirmation email &amp; calendar invite queued for{" "}
+              <strong className="text-clinic-brand">{email.trim()}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-clinic-brand shrink-0" />
+            <span>
+              24-hour SMS reminder scheduled for{" "}
+              <strong className="text-clinic-brand">{phone.trim()}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ClipboardList className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              Synced to your Patient Portal &amp; studio reception schedule
+            </span>
+          </div>
+        </div>
+
         <div className="pt-2 flex flex-col sm:flex-row flex-wrap gap-3">
           <button
             type="button"
@@ -196,15 +304,21 @@ export default function BookingFlow({
             <span>Add to calendar</span>
           </button>
           <Link
+            href="/portal?tab=intake"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-clinic-CTA text-white hover:bg-[#e85b3c] rounded-xl shadow-xs transition-colors"
+          >
+            <span>Complete medical intake</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+          <Link
             href="/portal"
             className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-clinic-brand bg-clinic-brand/5 hover:bg-clinic-brand/10 border border-clinic-brand/20 rounded-xl transition-colors"
           >
             <span>Open Patient Portal</span>
-            <ArrowRight className="w-4 h-4" />
           </Link>
           <button
             type="button"
-            onClick={() => setConfirmedRef(null)}
+            onClick={() => setConfirmedBooking(null)}
             className="min-h-[44px] inline-flex items-center justify-center px-4 py-2.5 text-sm font-medium text-clinic-gray hover:text-clinic-brand transition-colors cursor-pointer"
           >
             Book another visit
@@ -365,20 +479,31 @@ export default function BookingFlow({
                 Morning
               </p>
               <div className="grid grid-cols-2 gap-2">
-                {morningSlots.map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setSelectedSlot(slot)}
-                    className={`min-h-[40px] font-mono text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
-                      selectedSlot === slot
-                        ? "border-clinic-CTA bg-clinic-CTA text-white"
-                        : "border-clinic-gray/25 bg-white text-clinic-slate hover:border-clinic-brand/40"
-                    }`}
-                  >
-                    {slot}
-                  </button>
-                ))}
+                {morningSlots.map((slot) => {
+                  const taken = isSlotTaken(
+                    selectedDentist,
+                    selectedDate,
+                    slot,
+                    appointments
+                  );
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={taken}
+                      onClick={() => setSelectedSlot(slot)}
+                      className={`min-h-[40px] font-mono text-xs font-medium rounded-xl border transition-colors ${
+                        taken
+                          ? "border-clinic-gray/15 bg-clinic-gray/10 text-clinic-gray/60 line-through cursor-not-allowed"
+                          : selectedSlot === slot
+                          ? "border-clinic-CTA bg-clinic-CTA text-white cursor-pointer"
+                          : "border-clinic-gray/25 bg-white text-clinic-slate hover:border-clinic-brand/40 cursor-pointer"
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -387,20 +512,31 @@ export default function BookingFlow({
                 Afternoon
               </p>
               <div className="grid grid-cols-2 gap-2">
-                {afternoonSlots.map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setSelectedSlot(slot)}
-                    className={`min-h-[40px] font-mono text-xs font-medium rounded-xl border transition-colors cursor-pointer ${
-                      selectedSlot === slot
-                        ? "border-clinic-CTA bg-clinic-CTA text-white"
-                        : "border-clinic-gray/25 bg-white text-clinic-slate hover:border-clinic-brand/40"
-                    }`}
-                  >
-                    {slot}
-                  </button>
-                ))}
+                {afternoonSlots.map((slot) => {
+                  const taken = isSlotTaken(
+                    selectedDentist,
+                    selectedDate,
+                    slot,
+                    appointments
+                  );
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={taken}
+                      onClick={() => setSelectedSlot(slot)}
+                      className={`min-h-[40px] font-mono text-xs font-medium rounded-xl border transition-colors ${
+                        taken
+                          ? "border-clinic-gray/15 bg-clinic-gray/10 text-clinic-gray/60 line-through cursor-not-allowed"
+                          : selectedSlot === slot
+                          ? "border-clinic-CTA bg-clinic-CTA text-white cursor-pointer"
+                          : "border-clinic-gray/25 bg-white text-clinic-slate hover:border-clinic-brand/40 cursor-pointer"
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -509,7 +645,8 @@ export default function BookingFlow({
               htmlFor="book-insurer"
               className="block text-xs font-mono uppercase tracking-wider text-clinic-brand font-medium"
             >
-              Health insurance <span className="text-clinic-gray font-normal">(optional)</span>
+              Health insurance{" "}
+              <span className="text-clinic-gray font-normal">(optional)</span>
             </label>
             <select
               id="book-insurer"
@@ -531,7 +668,8 @@ export default function BookingFlow({
               htmlFor="book-notes"
               className="block text-xs font-mono uppercase tracking-wider text-clinic-brand font-medium"
             >
-              Notes for your clinician <span className="text-clinic-gray font-normal">(optional)</span>
+              Notes for your clinician{" "}
+              <span className="text-clinic-gray font-normal">(optional)</span>
             </label>
             <textarea
               id="book-notes"

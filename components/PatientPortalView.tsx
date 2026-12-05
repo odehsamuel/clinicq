@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -15,6 +15,14 @@ import {
   MapPin,
 } from "lucide-react";
 import { clinicData } from "@/content/clinic";
+import {
+  getServerAppointmentsSnapshot,
+  getServerProfileSnapshot,
+  getStoredAppointments,
+  getStoredProfile,
+  saveStoredAppointments,
+  subscribeBookingStore,
+} from "@/lib/bookingStore";
 
 type PortalTab = "appointments" | "intake" | "receipts" | "profile";
 
@@ -116,9 +124,32 @@ const rescheduleSlots = [
 const inputClassName =
   "w-full min-h-[44px] px-3.5 py-2.5 text-sm text-clinic-slate bg-white border border-clinic-gray/30 rounded-xl placeholder:text-clinic-gray/60 focus:outline-none focus:border-clinic-brand focus:ring-2 focus:ring-clinic-brand/15 transition-colors";
 
-export default function PatientPortalView() {
-  const [activeTab, setActiveTab] = useState<PortalTab>("appointments");
-  const [upcoming, setUpcoming] = useState<Appointment[]>(initialUpcoming);
+const validTabs: PortalTab[] = ["appointments", "intake", "receipts", "profile"];
+
+export default function PatientPortalView({
+  initialTab,
+}: {
+  initialTab?: string;
+}) {
+  const resolvedInitialTab: PortalTab =
+    initialTab && validTabs.includes(initialTab as PortalTab)
+      ? (initialTab as PortalTab)
+      : "appointments";
+
+  const storedAppointments = useSyncExternalStore(
+    subscribeBookingStore,
+    getStoredAppointments,
+    getServerAppointmentsSnapshot
+  );
+  const storedProfile = useSyncExternalStore(
+    subscribeBookingStore,
+    getStoredProfile,
+    getServerProfileSnapshot
+  );
+
+  const [activeTab, setActiveTab] = useState<PortalTab>(resolvedInitialTab);
+  const [demoUpcoming, setDemoUpcoming] =
+    useState<Appointment[]>(initialUpcoming);
   const [reschedulingId, setReschedulingId] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState(rescheduleSlots[0]);
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
@@ -134,32 +165,96 @@ export default function PatientPortalView() {
   );
   const [intakeSaved, setIntakeSaved] = useState(true);
 
-  // Profile state
-  const [fullName, setFullName] = useState("Alex Morgan");
-  const [email, setEmail] = useState("alex.morgan@example.com");
-  const [phone, setPhone] = useState("(020) 7946 0518");
-  const [insurer, setInsurer] = useState("Bupa Global");
-  const [reminderChannel, setReminderChannel] = useState("Email & SMS");
+  // Profile state (overrides storedProfile when edited in-session)
+  const [profileEdits, setProfileEdits] = useState<{
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    insurer?: string;
+    reminderChannel?: string;
+  }>({});
   const [profileSaved, setProfileSaved] = useState(false);
+
+  const fullName =
+    profileEdits.fullName ?? storedProfile?.fullName ?? "Alex Morgan";
+  const email =
+    profileEdits.email ?? storedProfile?.email ?? "alex.morgan@example.com";
+  const phone =
+    profileEdits.phone ?? storedProfile?.phone ?? "(020) 7946 0518";
+  const insurer =
+    profileEdits.insurer ?? storedProfile?.insurer ?? "Bupa Global";
+  const reminderChannel =
+    profileEdits.reminderChannel ??
+    storedProfile?.reminderChannel ??
+    "Email & SMS";
+
+  const setFullName = (val: string) =>
+    setProfileEdits((p) => ({ ...p, fullName: val }));
+  const setEmail = (val: string) =>
+    setProfileEdits((p) => ({ ...p, email: val }));
+  const setPhone = (val: string) =>
+    setProfileEdits((p) => ({ ...p, phone: val }));
+  const setInsurer = (val: string) =>
+    setProfileEdits((p) => ({ ...p, insurer: val }));
+  const setReminderChannel = (val: string) =>
+    setProfileEdits((p) => ({ ...p, reminderChannel: val }));
+
+  const upcoming: Appointment[] = [
+    ...storedAppointments.map((apt) => ({
+      id: apt.id,
+      service: apt.service,
+      dentist: apt.dentist,
+      date: apt.date,
+      time: apt.time,
+      duration: apt.duration,
+      status: apt.status,
+      notes: `${apt.ref} · ${apt.notes}`,
+    })),
+    ...demoUpcoming,
+  ];
+
+  function syncStoredUpdate(
+    id: string,
+    updater: (
+      apt: ReturnType<typeof getStoredAppointments>[number]
+    ) => ReturnType<typeof getStoredAppointments>[number]
+  ) {
+    const stored = getStoredAppointments();
+    if (stored.some((item) => item.id === id)) {
+      saveStoredAppointments(
+        stored.map((item) => (item.id === id ? updater(item) : item))
+      );
+    }
+  }
 
   function handleRescheduleConfirm(id: string) {
     const [newDate, newTime] = selectedSlot.split(" · ");
-    setUpcoming((prev) =>
+    setDemoUpcoming((prev) =>
       prev.map((apt) =>
         apt.id === id
           ? { ...apt, date: newDate, time: newTime, status: "Rescheduled" }
           : apt
       )
     );
+    syncStoredUpdate(id, (item) => ({
+      ...item,
+      date: newDate,
+      time: newTime,
+      status: "Rescheduled",
+    }));
     setReschedulingId(null);
   }
 
   function handleCancelConfirm(id: string) {
-    setUpcoming((prev) =>
+    setDemoUpcoming((prev) =>
       prev.map((apt) =>
         apt.id === id ? { ...apt, status: "Cancelled" } : apt
       )
     );
+    syncStoredUpdate(id, (item) => ({
+      ...item,
+      status: "Cancelled",
+    }));
     setConfirmCancelId(null);
   }
 

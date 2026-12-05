@@ -7,6 +7,13 @@ export const metadata: Metadata = {
     "View upcoming and past dental visits, reschedule appointments, update your medical intake form, and download itemized insurance receipts.",
 };
 
-export default function PatientPortalPage() {
-  return <PatientPortalView />;
+interface PatientPortalPageProps {
+  searchParams: Promise<{ tab?: string }>;
+}
+
+export default async function PatientPortalPage({
+  searchParams,
+}: PatientPortalPageProps) {
+  const { tab } = await searchParams;
+  return <PatientPortalView initialTab={tab} />;
 }
