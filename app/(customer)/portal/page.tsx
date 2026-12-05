@@ -26,13 +26,14 @@ export default async function PatientPortalPage({
 
   const { tab } = await searchParams;
   const db = getDb();
-  const appointments = db
+  const rawAppointments = db
     .prepare(
       `SELECT * FROM appointments
        WHERE patient_id = ? OR LOWER(email) = LOWER(?)
        ORDER BY created_at DESC`
     )
     .all(auth.patient.id, auth.patient.email) as unknown as AppointmentRecord[];
+  const appointments = rawAppointments.map((row) => ({ ...row }));
 
   return (
     <PatientPortalView

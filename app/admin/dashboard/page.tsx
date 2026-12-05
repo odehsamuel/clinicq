@@ -18,9 +18,10 @@ export default async function AdminDashboard() {
   }
 
   const db = getDb();
-  const appointments = db
+  const rawAppointments = db
     .prepare("SELECT * FROM appointments ORDER BY created_at DESC")
     .all() as unknown as AppointmentRecord[];
+  const appointments = rawAppointments.map((row) => ({ ...row }));
 
   return (
     <AdminDashboardView

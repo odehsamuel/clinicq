@@ -24,11 +24,12 @@ export const dynamic = "force-dynamic";
 export default async function BookingPage({ searchParams }: BookPageProps) {
   const params = await searchParams;
   const db = getDb();
-  const takenSlots = db
+  const rawSlots = db
     .prepare(
       `SELECT dentist, date, time FROM appointments WHERE status != 'Cancelled'`
     )
     .all() as Array<{ dentist: string; date: string; time: string }>;
+  const takenSlots = rawSlots.map((row) => ({ ...row }));
 
   return (
     <section className="w-full bg-clinic-bg text-clinic-slate py-10 sm:py-14 lg:py-16">
